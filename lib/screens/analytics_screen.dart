@@ -50,6 +50,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   final _question = TextEditingController();
   final _memory = TextEditingController();
   final _chat = <Map<String, String>>[];
+  final _aiEndKey = GlobalKey();
   bool _aiLoading = false;
   String _memoryStatus = '';
   String _tip = '';
@@ -74,20 +75,47 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Future<void> _loadMemory() async {
+    if (c.guest) {
+      if (!mounted) return;
+      setState(
+        () => _memoryStatus = 'Войдите в аккаунт, чтобы сохранять память ИИ',
+      );
+      return;
+    }
     final text = await c.loadAiMemory();
     if (!mounted) return;
     setState(() {
+      if (text == null) {
+        _memoryStatus = 'Не удалось загрузить память';
+        return;
+      }
       _memory.text = text;
       _memoryStatus = text.isEmpty ? 'Память пуста' : 'Память загружена';
     });
   }
 
   Future<void> _loadHistory() async {
+    if (c.guest) return;
     final items = await c.loadAiHistory();
     if (!mounted) return;
     setState(() {
       _chat.clear();
       _chat.addAll(items);
+    });
+  }
+
+  /// Новый ответ добавляется ниже кнопки, поэтому прокручиваем страницу
+  /// к концу чата, иначе кажется, что ИИ ничего не ответил.
+  void _scrollAiToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _aiEndKey.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+        alignment: 1,
+      );
     });
   }
 
@@ -102,12 +130,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       _question.clear();
       _aiLoading = true;
     });
-    final answer = await c.askAi(q, c.buildAiContext());
+    _scrollAiToEnd();
+    final reply = await c.askAi(q, c.buildAiContext());
     if (!mounted) return;
     setState(() {
-      _chat.add({'role': 'assistant', 'content': answer});
+      _chat.add({
+        'role': reply.error ? 'error' : 'assistant',
+        'content': reply.text,
+      });
       _aiLoading = false;
     });
+    _scrollAiToEnd();
   }
 
   void _toast(String msg) {
@@ -663,7 +696,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           SectionCard(
             title: 'AI-советник',
-            subtitle: 'Задай вопрос о своих финансах',
+            subtitle: c.guest
+                ? 'Задай вопрос. История и память доступны после входа'
+                : 'Задай вопрос о своих финансах',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -697,6 +732,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const Divider(height: 1),
                   const SizedBox(height: 8),
                   ..._chat.map((m) => _chatBubble(m)),
+                  SizedBox(key: _aiEndKey, height: 1),
                 ],
               ],
             ),
@@ -705,7 +741,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           SectionCard(
             title: 'Память ИИ',
-            subtitle: 'Персональные заметки для ИИ',
+            subtitle: c.guest
+                ? 'Память доступна после входа в аккаунт'
+                : 'Персональные заметки для ИИ',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1113,6 +1151,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _chatBubble(Map<String, String> m) {
     final user = m['role'] == 'user';
+    final error = m['role'] == 'error';
     return Align(
       alignment: user ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -1122,14 +1161,23 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           maxWidth: MediaQuery.of(context).size.width * .78,
         ),
         decoration: BoxDecoration(
-          color: user ? AppTheme.primary : AppTheme.bg,
+          color: error
+              ? const Color(0xFFFFEBEE)
+              : user
+              ? AppTheme.primary
+              : AppTheme.bg,
+          border: error ? Border.all(color: const Color(0xFFE57373)) : null,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Text(
           m['content'] ?? '',
           style: TextStyle(
             fontSize: 12,
-            color: user ? Colors.white : AppTheme.text,
+            color: error
+                ? const Color(0xFFB71C1C)
+                : user
+                ? Colors.white
+                : AppTheme.text,
           ),
         ),
       ),

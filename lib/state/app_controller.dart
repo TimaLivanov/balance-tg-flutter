@@ -527,20 +527,35 @@ class AppController extends ChangeNotifier {
     commit();
   }
 
-  Future<String> askAi(String question, Map<String, dynamic> context) async {
+  /// Возвращает текст ответа и признак ошибки, чтобы экран показывал
+  /// реальную причину сбоя, а не только код HTTP.
+  Future<({String text, bool error})> askAi(
+    String question,
+    Map<String, dynamic> context,
+  ) async {
     try {
       final res = await _api.post('/api/ai', {
         'question': question,
         'context': context,
         'behavior': _state.aiBehavior,
       });
+      final body = _json(res.body);
+      final answer = (body['answer'] ?? body['reply'] ?? '').toString().trim();
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final body = _json(res.body);
-        return (body['answer'] ?? body['reply'] ?? 'Ответ получен').toString();
+        if (answer.isNotEmpty) return (text: answer, error: false);
+        final error = (body['error'] ?? '').toString().trim();
+        return (
+          text: error.isNotEmpty ? error : 'ИИ не вернул текстовый ответ',
+          error: true,
+        );
       }
-      return 'Ошибка сервера: ${res.statusCode}';
-    } catch (_) {
-      return 'AI недоступен. Проверьте соединение.';
+      final error = (body['error'] ?? '').toString().trim();
+      return (
+        text: error.isNotEmpty ? error : 'Ошибка сервера ИИ: ${res.statusCode}',
+        error: true,
+      );
+    } catch (e) {
+      return (text: 'Не удалось связаться с сервером ИИ: $e', error: true);
     }
   }
 
@@ -730,14 +745,17 @@ class AppController extends ChangeNotifier {
     };
   }
 
-  Future<String> loadAiMemory() async {
-    if (_guest) return 'Войдите в аккаунт, чтобы использовать память ИИ';
+  /// null означает, что память получить не удалось. Пустая строка это
+  /// нормальный ответ для аккаунта без заметок.
+  Future<String?> loadAiMemory() async {
+    if (_guest) return null;
     try {
       final res = await _api.get('/api/ai/memory');
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
       final body = _json(res.body);
-      return (body['content'] ?? '').toString();
+      return (body['memory'] ?? body['content'] ?? '').toString();
     } catch (_) {
-      return 'Не удалось загрузить память';
+      return null;
     }
   }
 
@@ -745,9 +763,11 @@ class AppController extends ChangeNotifier {
     if (_guest) return 'Войдите в аккаунт';
     try {
       final res = await _api.put('/api/ai/memory', {'content': content});
-      return res.statusCode >= 200 && res.statusCode < 300
-          ? 'Память сохранена'
-          : 'Ошибка сохранения: ${res.statusCode}';
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return 'Память сохранена';
+      }
+      final error = (_json(res.body)['error'] ?? '').toString().trim();
+      return error.isNotEmpty ? error : 'Ошибка сохранения: ${res.statusCode}';
     } catch (_) {
       return 'Ошибка сохранения';
     }
@@ -757,9 +777,11 @@ class AppController extends ChangeNotifier {
     if (_guest) return 'Войдите в аккаунт';
     try {
       final res = await _api.delete('/api/ai/memory');
-      return res.statusCode >= 200 && res.statusCode < 300
-          ? 'Память очищена'
-          : 'Ошибка: ${res.statusCode}';
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return 'Память очищена';
+      }
+      final error = (_json(res.body)['error'] ?? '').toString().trim();
+      return error.isNotEmpty ? error : 'Ошибка: ${res.statusCode}';
     } catch (_) {
       return 'Ошибка очистки';
     }
@@ -769,8 +791,9 @@ class AppController extends ChangeNotifier {
     if (_guest) return [];
     try {
       final res = await _api.get('/api/ai/history?limit=20');
+      if (res.statusCode < 200 || res.statusCode >= 300) return [];
       final body = _json(res.body);
-      final raw = body['history'];
+      final raw = body['messages'] ?? body['history'];
       if (raw is! List) return [];
       return raw
           .whereType<Map>()
